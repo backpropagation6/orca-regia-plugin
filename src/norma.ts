@@ -160,23 +160,31 @@ export function scelteVive(inviate: unknown, q: Quadro): Record<string, import('
 const ID_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
+ * La voce «the bot that asked» del menu «Send choices to», com'è nello storage del plugin al posto dell'id di
+ * un bot: ogni scelta va al bot che ha l'item, chiunque sia. Non è un UUID, quindi non è mai l'id di un bot.
+ */
+export const DI_CHI_CHIEDE = 'owner'
+
+/**
  * Il bot scelto nel menu «Send choices to», com'è nello storage del plugin, controllato: un id di bot (UUID)
- * e un nome corto. Qualsiasi altra cosa vale «nessun bot».
+ * e un nome corto, oppure `DI_CHI_CHIEDE`. Qualsiasi altra cosa vale «nessun bot».
  */
 export function botScelteDa(x: unknown): import('./protocol').BotScelte | null {
   if (!x || typeof x !== 'object') return null
   const { id, nome } = x as Record<string, unknown>
+  if (id === DI_CHI_CHIEDE) return { id: DI_CHI_CHIEDE, nome: '' }
   if (typeof id !== 'string' || !ID_UUID.test(id)) return null
   return { id: id.toLowerCase(), nome: typeof nome === 'string' ? corto(nome, 80) : '' }
 }
 
 /**
  * Dove va una scelta premuta nella coda, per il pannello: il bot scelto nel menu «Send choices to»,
- * ritrovato tra i bot di Orca per id; il suo nome com'era, se non c'è più; o niente (nessun bot scelto:
- * il clic copia la risposta e apre la chat).
+ * ritrovato tra i bot di Orca per id; il suo nome com'era, se non c'è più; `suo`: al bot che ha l'item, ogni
+ * volta il suo; o niente (nessun bot scelto: il clic copia la risposta e apre la chat).
  */
-export function destinoScelte(bot: Bot[], scelto: import('./protocol').BotScelte | null): { bot: string; id: string } | { manca: string } | null {
+export function destinoScelte(bot: Bot[], scelto: import('./protocol').BotScelte | null): { bot: string; id: string } | { manca: string } | { suo: true } | null {
   if (!scelto) return null
+  if (scelto.id === DI_CHI_CHIEDE) return { suo: true }
   const b = bot.find((x) => x.id.toLowerCase() === scelto.id && !x.soloMotore)
   return b ? { bot: b.nome, id: b.id } : { manca: scelto.nome || 'the chosen bot' }
 }
@@ -186,6 +194,13 @@ export const MITTENTE_SCELTE = EDIZIONE.mittente ?? 'regia'
 
 /** L'oggetto del messaggio di una scelta: testo fisso col numero dell'item. */
 export const oggettoScelta = (numero: number): string => EDIZIONE.oggettoScelta?.(numero) ?? `Regia · choice · item ${numero}`
+
+/**
+ * La chat di un item è quella di un gruppo di bot (`bot item show` → `chat.id`, «bot-group-member-…»). Orca
+ * vi accetta posta solo dai membri del gruppo, e la Regia non lo è: una scelta per quell'item va nella chat
+ * Home del bot, col numero dell'item nell'oggetto e nel corpo, invece di essere rifiutata.
+ */
+export const chatDiGruppo = (chat: unknown): boolean => /^bot-group-member-/.test(String((chat as { id?: unknown } | null)?.id ?? ''))
 
 /**
  * Il messaggio per il bot scelto nel menu «Send choices to» quando si preme un'opzione: oggetto fisso

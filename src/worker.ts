@@ -11,7 +11,7 @@
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, leggiCliAGiri, leggiFoto, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, mandaScelta, memoriaCli, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
-import { attesaNuove, botScelteDa, chiaveScelta, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, scelteVive, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
+import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, scelteVive, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
 import { EDIZIONE } from './edizione'
 import { impostazioniDa, NOME, type Impostazioni } from './opzioni'
 import type { Bersaglio, BotScelte, EsitoScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
@@ -312,16 +312,18 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   }
 
   /**
-   * Il menu «Send choices to» del pannello: `bot` è l'id di uno dei bot di Orca, o vuoto per nessuno. Si
-   * salva nello storage del plugin e vale da subito; non manda niente. Un id che non è di un bot si rifiuta.
+   * Il menu «Send choices to» del pannello: `bot` è l'id di uno dei bot di Orca, `DI_CHI_CHIEDE` per il bot
+   * che ha l'item, o vuoto per nessuno. Si salva nello storage del plugin e vale da subito; non manda niente.
+   * Un id che non è di un bot si rifiuta.
    */
   async function sceglieBot(chiesta: unknown): Promise<{ invioScelte: Quadro['invioScelte'] } | { errore: string }> {
     const id = chiesta && typeof chiesta === 'object' && typeof (chiesta as any).bot === 'string' ? String((chiesta as any).bot).toLowerCase() : null
     if (id === null) return { errore: 'The panel sent an invalid choice of bot: nothing changed.' }
     const q = quadro ?? (await aggiorna())
-    const b = id ? q.bot.find((x) => x.id.toLowerCase() === id && !x.soloMotore && ID_BOT.test(x.id)) : null
-    if (id && !b) return { errore: 'That is not one of Orca\'s bots: nothing changed.' }
-    const nuovo: BotScelte | null = b ? { id: b.id.toLowerCase(), nome: corto(b.nome, 80) } : null
+    const suo = id === DI_CHI_CHIEDE
+    const b = id && !suo ? q.bot.find((x) => x.id.toLowerCase() === id && !x.soloMotore && ID_BOT.test(x.id)) : null
+    if (id && !suo && !b) return { errore: 'That is not one of Orca\'s bots: nothing changed.' }
+    const nuovo: BotScelte | null = suo ? { id: DI_CHI_CHIEDE, nome: '' } : b ? { id: b.id.toLowerCase(), nome: corto(b.nome, 80) } : null
     try {
       await orca.storage.set(CHIAVE_BOT, nuovo)
     } catch (e) {
@@ -329,7 +331,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     }
     botScelte = nuovo
     q.invioScelte = destinoScelte(q.bot, nuovo)
-    orca.log(nuovo ? `choices now go to ${nuovo.nome}` : 'choices are no longer sent')
+    orca.log(suo ? 'choices now go to the bot that asked' : nuovo ? `choices now go to ${nuovo.nome}` : 'choices are no longer sent')
     orca.panels.post('regia.cambiato', { quando: q.quando })
     return { invioScelte: q.invioScelte }
   }
@@ -528,10 +530,14 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   const dettoComputer = (server: ServerDiBot | undefined): string => (server ? `the paired server “${server.nome}”` : 'this computer')
 
   async function invia(q: Quadro, imp: Impostazioni, scelto: BotScelte, voce: Quadro['coda']['voci'][number], qi: number, oi: number, chiave: string): Promise<EsitoScelta> {
-    // Chi riceve: il bot del menu, per id. Chi ha l'item: il bot della voce.
-    const destino = q.bot.find((b) => b.id.toLowerCase() === scelto.id && !b.soloMotore)
-    if (!destino || !ID_BOT.test(destino.id)) return { stato: 'errore', motivo: EDIZIONE.scelteAllaCoda ? `Cannot find ${scelto.nome} among Orca's bots: nothing was sent.` : `“${scelto.nome || 'The chosen bot'}” (Send choices to) is no longer one of Orca's bots: nothing was sent.` }
+    // Chi riceve: il bot del menu, per id, o con «the bot that asked» quello della voce. Chi ha l'item: il bot della voce.
     const suo = q.bot.find((b) => b.nome === voce.bot && (b.server?.via ?? '') === (voce.server?.via ?? ''))
+    const alSuo = scelto.id === DI_CHI_CHIEDE
+    // Con la coda di un bot solo le voci non dicono di chi sono: sono del bot della coda, su questo computer.
+    const chiHa = voce.bot ? suo : q.bot.find((b) => b.nome === q.coda.bot && !b.server)
+    if (alSuo && (!chiHa || chiHa.soloMotore || !ID_BOT.test(chiHa.id))) return { stato: 'errore', motivo: `Cannot find “${voce.bot || q.coda.bot || 'the bot that asked'}” among Orca's bots: nothing was sent.` }
+    const destino = alSuo ? chiHa : q.bot.find((b) => b.id.toLowerCase() === scelto.id && !b.soloMotore)
+    if (!destino || !ID_BOT.test(destino.id)) return { stato: 'errore', motivo: EDIZIONE.scelteAllaCoda ? `Cannot find ${scelto.nome} among Orca's bots: nothing was sent.` : `“${scelto.nome || 'The chosen bot'}” (Send choices to) is no longer one of Orca's bots: nothing was sent.` }
     // La scelta va al computer dell'item, o non parte: il numero di un item vale solo sul computer che lo ha, e un
     // bot di un altro computer lo scriverebbe sul suo.
     const letti = await caricaServer()
@@ -557,9 +563,12 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       String(item.question?.eventId ?? '') === voce.domanda?.evento &&
       normaDomanda(item.question, dip.casa)?.domande[qi]?.opzioni[oi]?.etichetta === voce.domanda?.domande[qi]?.opzioni[oi]?.etichetta
     const quando = dip.adesso()
-    // L'item è del bot che riceve: il messaggio va nella chat dell'item. Di un altro bot: nella sua chat Home, col nome di chi ha l'item.
-    const nellItem = proprietario === destino.id
-    const m = stessa ? messaggioScelta({ numero: voce.numero, titolo: String(item.title ?? voce.titolo), quesiti: quesitiDi(item.question), q: qi, o: oi, quando, diAltro: nellItem ? undefined : voce.bot || undefined }) : null
+    // L'item è del bot che riceve: il messaggio va nella chat dell'item, tranne quando quella chat è di un gruppo
+    // di bot, che accetta posta solo dai suoi membri: allora nella chat Home del bot. Di un altro bot: nella sua
+    // chat Home, col nome di chi ha l'item.
+    const suoItem = proprietario === destino.id
+    const nellItem = suoItem && !chatDiGruppo(item?.chat)
+    const m = stessa ? messaggioScelta({ numero: voce.numero, titolo: String(item.title ?? voce.titolo), quesiti: quesitiDi(item.question), q: qi, o: oi, quando, diAltro: suoItem ? undefined : voce.bot || undefined }) : null
     if (!m) {
       chiedi(true)
       return { stato: 'cambiata', motivo: 'In Orca this question has changed or is closed: nothing was sent.' }

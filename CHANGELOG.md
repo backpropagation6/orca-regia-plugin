@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Send choices to: the bot that asked.** A new entry in the menu sends each choice to the bot whose item it is, instead of one bot for every item. With one bot picked, choices on other bots' items reach that bot's Home chat, where it usually cannot record them.
+- **Items in a group chat.** A choice on an item whose chat belongs to a group of bots was refused by Orca ("Group bot sessions accept peer requests only from current members of their own group"), because Regia is not a member. It now goes to the bot's Home chat, with the item's number.
+
 ## 0.9.1 — 2026-11-30
 
 - The description of the plugin in the marketplace has been rewritten.

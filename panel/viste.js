@@ -1026,8 +1026,13 @@ export function esitiDi(q, locali = {}) {
   return fuori
 }
 
-/** Il bot che riceve le scelte, quando nel menu «Send choices to» ce n'è uno che c'è; altrimenti null (il clic copia e apre la chat). */
-export const botScelte = (q) => (EDIZIONE.scelteAllaCoda ? q.coda.bot : q.invioScelte && q.invioScelte.bot ? q.invioScelte.bot : null)
+/**
+ * Il bot che riceve le scelte, quando nel menu «Send choices to» ce n'è uno che c'è; altrimenti null (il clic
+ * copia e apre la chat). Con «the bot that asked» e una voce `v`: il bot che ha quella voce; senza voce, la
+ * scritta «the bot that asked».
+ */
+export const botScelte = (q, v) =>
+  EDIZIONE.scelteAllaCoda ? q.coda.bot : q.invioScelte && q.invioScelte.suo ? (v ? v.bot || q.coda.bot || T.coda.theBotThatAsked : T.coda.theBotThatAsked) : q.invioScelte && q.invioScelte.bot ? q.invioScelte.bot : null
 
 /**
  * Il testo della risposta copiato quando niente parte: come lo scriverebbe la risposta rapida di Orca
@@ -1095,16 +1100,19 @@ function domanda(v, dove, esiti, bot, verso) {
 }
 
 /**
- * Il menu «Send choices to», sotto «Decide now»: nessuno (il default: il clic copia e apre la chat) o uno
- * dei bot di Orca, per id. Sceglierne uno non manda niente: dice solo a chi va il prossimo clic su
+ * Il menu «Send choices to», sotto «Decide now»: nessuno (il default: il clic copia e apre la chat), il bot
+ * che ha la voce («the bot that asked»), o uno dei bot di Orca, per id. Sceglierne uno non manda niente: dice solo a chi va il prossimo clic su
  * un'opzione. Si salva nello storage del plugin (regia.js → `regia.botScelte` nel worker).
  */
+/** La voce «the bot that asked» del menu, come la salva il worker (`DI_CHI_CHIEDE` in src/norma.ts). */
+const DI_CHI_CHIEDE = 'owner'
+
 function menuScelte(q) {
   if (EDIZIONE.scelteAllaCoda) return ''
   const bots = (q.bot || []).filter((b) => !b.soloMotore && /^[0-9a-f-]{36}$/i.test(b.id))
   if (!bots.length) return ''
-  const scelto = q.invioScelte && q.invioScelte.id ? q.invioScelte.id.toLowerCase() : ''
-  return `<div class="invio-scelte"><label class="scegli" title="${e(T.coda.menuHint)}"><span class="suono">${T.coda.sendChoicesTo}</span><select data-bot-scelte data-k="bot-scelte"${scelto ? ' class="scelto"' : ''}><option value=""${scelto ? '' : ' selected'}>${T.coda.sendChoicesTo}: ${T.coda.nobody}</option>${bots.map((b) => `<option value="${e(b.id)}"${b.id.toLowerCase() === scelto ? ' selected' : ''}>${T.coda.sendChoicesTo}: ${e(b.nome)}${b.server && !b.nome.endsWith(`(${b.server.nome})`) ? ` (${e(b.server.nome)})` : ''}</option>`).join('')}</select></label></div>`
+  const scelto = q.invioScelte && q.invioScelte.suo ? DI_CHI_CHIEDE : q.invioScelte && q.invioScelte.id ? q.invioScelte.id.toLowerCase() : ''
+  return `<div class="invio-scelte"><label class="scegli" title="${e(T.coda.menuHint)}"><span class="suono">${T.coda.sendChoicesTo}</span><select data-bot-scelte data-k="bot-scelte"${scelto ? ' class="scelto"' : ''}><option value=""${scelto ? '' : ' selected'}>${T.coda.sendChoicesTo}: ${T.coda.nobody}</option><option value="${DI_CHI_CHIEDE}"${scelto === DI_CHI_CHIEDE ? ' selected' : ''}>${T.coda.sendChoicesTo}: ${T.coda.theBotThatAsked}</option>${bots.map((b) => `<option value="${e(b.id)}"${b.id.toLowerCase() === scelto ? ' selected' : ''}>${T.coda.sendChoicesTo}: ${e(b.nome)}${b.server && !b.nome.endsWith(`(${b.server.nome})`) ? ` (${e(b.server.nome)})` : ''}</option>`).join('')}</select></label></div>`
 }
 
 /** Dove si risponde a una voce: la chat del bot che ce l'ha. Se Orca non la trova (o non si sa dov'è), la sua scheda nella Panoramica. */
@@ -1180,12 +1188,14 @@ export function coda(q, ora, vista = {}) {
   const chiuse = new Set(vista.chiuse || []), aperte = new Set(vista.aperte || [])
   const esiti = esitiDi(q, vista.esiti || {})
   const bot = botScelte(q)
+  // Il bot che riceve la scelta su una voce: quello del menu, o con «the bot that asked» quello della voce.
+  const botDi = (v) => botScelte(q, v)
   const fila = corsie(c, filtro, progetto)
   const quante = fila.reduce((n, x) => n + x.voci.length, 0)
 
   const decidi = prime.length
-    ? `<ol class="decidi">${prime.map((v) => decisione(v, ora, verso(v), esiti, bot)).join('')}</ol>
-      <p class="sola-lettura muto">${bot ? T.coda.choicesGo(e(bot)) : q.invioScelte && q.invioScelte.manca ? T.coda.choicesBotMissing(e(q.invioScelte.manca)) : T.coda.readOnly(c.diTutti ? T.coda.theBot : e(c.bot))}${c.aspettano > prime.length ? T.coda.otherWait(c.aspettano - prime.length) : ''}</p>`
+    ? `<ol class="decidi">${prime.map((v) => decisione(v, ora, verso(v), esiti, botDi(v))).join('')}</ol>
+      <p class="sola-lettura muto">${q.invioScelte && q.invioScelte.suo && !EDIZIONE.scelteAllaCoda ? T.coda.choicesGoOwner : bot ? T.coda.choicesGo(e(bot)) : q.invioScelte && q.invioScelte.manca ? T.coda.choicesBotMissing(e(q.invioScelte.manca)) : T.coda.readOnly(c.diTutti ? T.coda.theBot : e(c.bot))}${c.aspettano > prime.length ? T.coda.otherWait(c.aspettano - prime.length) : ''}</p>`
     : `<div class="quieto"><b>${T.coda.nothingToDecideToday}</b><span>${T.coda.whenChoice(c.diTutti ? T.coda.itShowsUp : T.coda.botPutsIt(e(c.bot)))}</span></div>`
 
   const tasto = (id, nome, n) => `<button type="button" data-filtro-coda="${id}" data-k="filtro:${id || 'tutto'}" aria-pressed="${filtro === id && (id || progetto === undefined)}">${nome} <b class="num">${n}</b></button>`
@@ -1197,7 +1207,7 @@ export function coda(q, ora, vista = {}) {
     const urgenti = [0, 1].map((p) => [p, x.voci.filter((v) => v.priorita === p).length]).filter(([, n]) => n)
     const id = 'corsia-' + (c.progetti.indexOf(x.progetto) + 1)
     return `<section class="corsia${chiusa ? ' chiusa' : ''}"><h3><button type="button" class="corsia-testa" data-corsia="${e(x.progetto)}" data-k="corsia:${e(x.progetto)}" aria-expanded="${chiusa ? 'false' : 'true'}" aria-controls="${id}"><span class="apre" aria-hidden="true">${chiusa ? '▸' : '▾'}</span><span class="nome taglia">${e(x.nome)}</span>${urgenti.length ? `<span class="urgenti">${urgenti.map(([p, n]) => `<span class="u" title="${n} ${PRIORITA[p]}"><span class="pal p${p}" aria-hidden="true"></span><span class="num">${n}</span><span class="suono"> ${PRIORITA[p]}</span></span>`).join('')}</span>` : ''}<span class="quanti num" title="${plurale(x.aperti, ...T.n.openItem)}">${x.voci.length === x.aperti ? x.aperti : T.coda.nOf(x.voci.length, x.aperti)}</span></button></h3>
-      <ol class="voci" id="${id}"${chiusa ? ' hidden' : ''}>${x.voci.map((v) => voceCorsia(v, ora, aperte.has(v.uid), verso(v), esiti, bot)).join('')}</ol></section>`
+      <ol class="voci" id="${id}"${chiusa ? ' hidden' : ''}>${x.voci.map((v) => voceCorsia(v, ora, aperte.has(v.uid), verso(v), esiti, botDi(v))).join('')}</ol></section>`
   }
   const vuoto = `<div class="quieto"><b>${NIENTE[filtro]}${progetto === undefined ? '' : T.coda.inLane(e(nomeCorsia(progetto)))}</b><span><button type="button" class="collega" data-filtro-coda="">${T.coda.showWhole}</button></span></div>`
 

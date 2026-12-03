@@ -298,6 +298,9 @@ const TESTI = {
     // The menu under «Decide now» that picks the bot a click sends choices to. Picking one sends nothing.
     sendChoicesTo: 'Send choices to',
     nobody: 'nobody: copy and open the chat',
+    // The menu entry that sends each choice to the bot whose item it is, whoever that is.
+    theBotThatAsked: 'the bot that asked',
+    choicesGoOwner: 'A choice goes to the bot that asked, as your answer, to record on the item. Nothing is sent without your click.',
     menuHint: 'Which bot receives your choice when you click an option. Changing it sends nothing.',
     menuFailed: (motivo) => `The bot for your choices did not change: ${motivo}`,
     // What is copied when nothing is sent: the item's number, then the answer as Orca's quick reply writes it.

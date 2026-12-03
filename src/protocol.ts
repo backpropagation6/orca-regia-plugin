@@ -352,10 +352,10 @@ export type Quadro = {
   /**
    * Dove va una scelta premuta nella coda: il bot scelto nel menu «Send choices to» della Queue (salvato
    * nello storage del plugin). `bot` e `id`: c'è, e il clic gli manda la scelta. `manca`: il bot scelto non
-   * è più tra i bot di Orca (il suo nome com'era). Null (nessun bot scelto, il default): il clic non manda
-   * niente, copia la risposta e apre la chat.
+   * è più tra i bot di Orca (il suo nome com'era). `suo`: al bot che ha l'item, ogni volta il suo. Null
+   * (nessun bot scelto, il default): il clic non manda niente, copia la risposta e apre la chat.
    */
-  invioScelte?: { bot: string; id: string } | { manca: string } | null
+  invioScelte?: { bot: string; id: string } | { manca: string } | { suo: true } | null
   /** La scelta del menu «Paired servers». Senza: spento, e si legge solo questo computer. */
   serverScelto?: ServerScelto
   fonti: Fonti

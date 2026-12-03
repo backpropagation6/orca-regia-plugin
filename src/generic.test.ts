@@ -148,7 +148,7 @@ test('settings: the defaults assume nothing, and odd values fall back to them', 
 
 // ---------- the worker, on a stand-in Orca and stand-in files ----------
 
-type Finte = { dip: Dipendenze; lanci: string[][]; letti: string[]; guardati: string[]; timer: { ms: number; fn: () => void }[]; elencati: string[]; byte: string[]; invii: { argomenti: string[]; ingresso: string }[] }
+type Finte = { cli: Record<string, unknown>; dip: Dipendenze; lanci: string[][]; letti: string[]; guardati: string[]; timer: { ms: number; fn: () => void }[]; elencati: string[]; byte: string[]; invii: { argomenti: string[]; ingresso: string }[] }
 const SB = HOME + '/orca/sandbox'
 /** `sandbox`: files under ~/orca/sandbox by relative path (`attive/<id>.json`, `registri/<name>.log`); without it there is no sandbox. */
 function finte(file: Record<string, string> = {}, sandbox?: Record<string, string>): Finte {
@@ -221,7 +221,7 @@ function finte(file: Record<string, string> = {}, sandbox?: Record<string, strin
       return { chiudi() {} }
     }
   }
-  return { dip, lanci, letti, guardati, timer, elencati, byte, invii }
+  return { cli, dip, lanci, letti, guardati, timer, elencati, byte, invii }
 }
 
 let attivo: { deactivate(): Promise<void> | void } | undefined
@@ -1831,7 +1831,7 @@ test('the Send choices to menu: a bot of Orca or nobody, kept in the plugin\'s s
   // The view with a bot picked: that bot selected, the line says where choices go.
   const V = await import('../panel/viste.js')
   const html = V.coda({ ...quadro(), invioScelte: { bot: 'Atlas', id: ATLAS } }, NOW)
-  assert.ok(html.includes(`<select data-bot-scelte data-k="bot-scelte" class="scelto"><option value="">Send choices to: nobody: copy and open the chat</option><option value="${ATLAS}" selected>Send choices to: Atlas</option>`))
+  assert.ok(html.includes(`<select data-bot-scelte data-k="bot-scelte" class="scelto"><option value="">Send choices to: nobody: copy and open the chat</option><option value="owner">Send choices to: the bot that asked</option><option value="${ATLAS}" selected>Send choices to: Atlas</option>`))
 })
 
 test('choices to the bot that owns the item: one status message in the item\'s chat, sent once', async () => {
@@ -1867,6 +1867,65 @@ test('choices to a bot that does not own the item: its Home chat, with the owner
   assert.equal(esito.stato, 'inviata')
   assert.deepEqual(f.invii[0].argomenti, ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--type', 'status', '--subject', 'Regia · choice · item 6', '--body-file', '-', '--json'])
   assert.ok(f.invii[0].ingresso.split('\n').includes('Item of: Sage'))
+})
+
+/** Puts an item of the demo in a chat of a group of bots, as `bot item show` and `bot item list` give it. */
+const inUnGruppo = (f: Finte, bot: { id: string }, numero: number) => {
+  const i = ((f.cli[`bot item list --bot ${bot.id}`] as any)?.items ?? []).find((x: any) => x.number === numero)
+  assert.ok(i, `item ${numero}`)
+  i.chat = { id: 'bot-group-member-c0000000-0000-4000-8000-000000000001', kind: 'chat', title: 'OPS' }
+}
+
+test('choices to the bot that asked: each choice goes to the bot whose item it is, in the item\'s chat', async () => {
+  const f = finte()
+  const { host, worker } = await monta(f)
+  await worker.request('regia.aggiorna')
+  assert.deepEqual(await worker.request('regia.botScelte', { bot: 'owner' }), { invioScelte: { suo: true } })
+  assert.deepEqual(host.data().storage['scelte.bot'], { id: 'owner', nome: '' })
+  assert.deepEqual((await worker.request('regia.quadro')).invioScelte, { suo: true })
+  assert.equal((await worker.request('regia.scelta', DODICI)).stato, 'inviata')
+  assert.equal((await worker.request('regia.scelta', { item: `${BOTS.sage.id}:demo-6`, evento: 'ev-s6', q: 0, o: 0 })).stato, 'inviata')
+  assert.deepEqual(f.invii.map((x) => x.argomenti), [
+    ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--item', '12', '--type', 'status', '--subject', 'Regia · choice · item 12', '--body-file', '-', '--json'],
+    ['orchestration', 'send', '--from', 'regia', '--to', `bot:${BOTS.sage.id}`, '--item', '6', '--type', 'status', '--subject', 'Regia · choice · item 6', '--body-file', '-', '--json']
+  ])
+  // Each bot gets its own item: nobody is told the item is someone else's.
+  for (const x of f.invii) assert.ok(!x.ingresso.split('\n').some((r) => r.startsWith('Item of:')), x.ingresso)
+  // The view: the entry selected, each button names the bot whose item it is, and the line says so.
+  const V = await import('../panel/viste.js')
+  const q = { ...(await worker.request('regia.quadro')), scelte: undefined }
+  const html = V.coda(q, NOW)
+  assert.ok(html.includes('<option value="owner" selected>Send choices to: the bot that asked</option>'))
+  assert.ok(html.includes('A choice goes to the bot that asked, as your answer, to record on the item. Nothing is sent without your click.'))
+  const tasti: string[] = html.match(/<button type="button" class="scelta[^>]*data-scelta="[^"]*"[^>]*>/g) ?? []
+  assert.ok(tasti.length >= 4, String(tasti.length))
+  for (const t of tasti) {
+    const uid = /data-scelta="([^"]*)"/.exec(t)![1]
+    const v = q.coda.voci.find((x: any) => x.uid === uid)
+    assert.ok(!t.includes('data-apri=') && t.includes(`Sends your choice to ${v.bot}.`), t)
+  }
+})
+
+test('choices to an item that lives in a chat of a group of bots: the bot\'s Home chat, since a group takes mail only from its members', async () => {
+  // To the bot that asked.
+  const f = finte()
+  inUnGruppo(f, BOTS.atlas, 12)
+  const { worker } = await monta(f, {}, { 'scelte.bot': { id: 'owner', nome: '' } })
+  await worker.request('regia.aggiorna')
+  assert.equal((await worker.request('regia.scelta', DODICI)).stato, 'inviata')
+  assert.deepEqual(f.invii[0].argomenti, ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--type', 'status', '--subject', 'Regia · choice · item 12', '--body-file', '-', '--json'])
+  const righe = f.invii[0].ingresso.split('\n')
+  assert.ok(righe.includes("Please record it on item 12 as your owner's answer."), f.invii[0].ingresso)
+  assert.ok(!righe.some((r) => r.startsWith('Item of:')), f.invii[0].ingresso)
+  await attivo?.deactivate()
+  attivo = undefined
+  // To a bot picked in the menu, for its own item: the same.
+  const g = finte()
+  inUnGruppo(g, BOTS.atlas, 12)
+  const m = await monta(g, {}, scelto(BOTS.atlas))
+  await m.worker.request('regia.aggiorna')
+  assert.equal((await m.worker.request('regia.scelta', DODICI)).stato, 'inviata')
+  assert.ok(!g.invii[0].argomenti.includes('--item'), g.invii[0].argomenti.join(' '))
 })
 
 test('choices to a picked bot that is gone: nothing is sent, and the panel says why', async () => {
